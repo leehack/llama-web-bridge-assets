@@ -39,7 +39,7 @@ export interface LlamaWebGpuBridgeConfig {
   threadPoolSize?: number;
   nBatch?: number;
   nUbatch?: number;
-  /** Signed 32-bit default GPU layer count. Zero selects CPU. A negative value requests full offload. */
+  /** Signed 32-bit default GPU layer count. Unset selects CPU on Safari below 27 with an iOS/iPadOS user agent, and requests full offload elsewhere, subject to the Safari cap. Zero selects CPU. A negative value requests full offload. */
   nGpuLayers?: number;
   userAgent?: string;
   remoteFetchThresholdBytes?: number;
@@ -81,7 +81,7 @@ export interface LoadModelOptions {
    * supports it the callback is not called.
    */
   onRemoteFetchCancelHandle?: (handle: RemoteFetchCancelHandle) => void | Promise<void>;
-  /** Signed 32-bit GPU layer count for this load. Zero selects CPU. A negative value requests full offload. */
+  /** Signed 32-bit GPU layer count for this load. Omit to keep the runtime's current request. Zero selects CPU. A negative value requests full offload, subject to the Safari cap. */
   nGpuLayers?: number;
   remoteFetchThresholdBytes?: number;
   remoteFetchChunkBytes?: number;
@@ -100,6 +100,9 @@ export interface LoadModelOptions {
 
 /** Options for `loadModelFromSource`. Cache and download options (`useCache`, `cacheName`, `force`, the fetch and remote-fetch options) have no effect, and `useMmap: true` is ignored. */
 export type LoadModelFromSourceOptions = Omit<LoadModelOptions, 'callerModelSource'>;
+
+/** A GGUF file the caller already holds. File extends Blob. */
+export type ModelFileSource = Blob | FileSystemFileHandle;
 
 export interface ModelCacheQueryOptions {
   /** Cache Storage cache to inspect. Defaults to the bridge's `cacheName`. */
@@ -255,6 +258,36 @@ export interface CompletionOptions {
   topP?: number;
   /** Min-P threshold from 0 to 1, applied after top-p; 0, the default, disables it. A value outside that range rejects. */
   minP?: number;
+  /** Typical probability from above 0 to 1. Applied after top-k. Defaults to 1 (disabled). */
+  typicalP?: number;
+  /** Positive top-n-sigma multiplier, applied before top-k. Defaults to -1 (disabled). */
+  topNSigma?: number;
+  /** Probability from 0 to 1 of applying XTC after min-p. Defaults to 0 (disabled). */
+  xtcProbability?: number;
+  /** XTC candidate probability threshold, above 0 and at most 0.5. Defaults to 0.1. */
+  xtcThreshold?: number;
+  /** Dynamic temperature range, at least 0. Defaults to 0 (disabled). Rejects a nonempty grammar, thinkingBudget, ignoreEos and logitBias token bans. */
+  dynatempRange?: number;
+  /** Positive exponent for dynamic temperature. Defaults to 1. */
+  dynatempExponent?: number;
+  /** 1 or 2 selects that Mirostat version and replaces the distribution filters. 0 (default) disables it. */
+  mirostat?: 0 | 1 | 2;
+  /** Positive Mirostat target surprise. Defaults to 5. */
+  mirostatTau?: number;
+  /** Positive Mirostat learning rate. Defaults to 0.1. */
+  mirostatEta?: number;
+  /** DRY sequence repetition penalty multiplier, from 0 to 100. 0 (default) disables it. */
+  dryMultiplier?: number;
+  /** DRY exponential base, from 1 to 100. Defaults to 1.75. */
+  dryBase?: number;
+  /** Repeated length allowed by DRY. Defaults to 2. */
+  dryAllowedLength?: number;
+  /** DRY history window, capped at context size. Defaults to 64. */
+  dryPenaltyLastN?: number;
+  /** DRY sequence breakers. Defaults to newline, colon, double quote, and asterisk. */
+  drySequenceBreakers?: readonly string[];
+  /** Bias by vocabulary token ID, from -10000 to 10000. Negative infinity bans a token. */
+  logitBias?: Readonly<Record<number, number>>;
   /** Repetition penalty over the last 64 tokens of the prompt and this completion; the prompt counts only for a text prompt with `penaltyPromptTokens` not false and either no `grammar` string or `penaltyPromptTokensWithGrammar: true`. Defaults to 1.1; 1 disables it. */
   penalty?: number;
   /** Subtracted once from the logit of each token in the same 64-token window as `penalty`. 0, the default, disables it. A value that is not finite as a 32-bit float rejects. */
@@ -263,7 +296,7 @@ export interface CompletionOptions {
   ignoreEos?: boolean | null;
   /** `false` keeps a text prompt out of the `penalty` and `presencePenalty` window, as a `grammar` does. For a caller that drops a grammar native llamadart would keep, such as llamadart dropping a lazy tool-call grammar on a core without `lazyGrammar`, so its output matches native, which does not count the prompt with a lazy grammar. Omitted or null means true; any other non-boolean rejects. */
   penaltyPromptTokens?: boolean | null;
-  /** Explicitly seeds a text prompt into only the penalties sampler while a grammar string is attached. Grammar and reasoning samplers never accept these prompt tokens. Defaults to false; needs the loaded core's matching capability. Rejects media parts, a missing grammar, or penaltyPromptTokens: false. */
+  /** Explicitly seeds a text prompt into only the history samplers while a grammar string is attached. Grammar and reasoning samplers never accept these prompt tokens. Defaults to false; needs the loaded core's matching capability. Rejects media parts, a missing grammar, or penaltyPromptTokens: false. */
   penaltyPromptTokensWithGrammar?: boolean | null;
   /** GBNF grammar the output must match. An empty string constrains nothing. */
   grammar?: string;
@@ -324,6 +357,20 @@ export interface CompletionCapabilities {
   ignoreEos: boolean;
   /** `CompletionOptions.minP` is applied. */
   minP: boolean;
+  /** The loaded runtime supports `CompletionOptions.typicalP`. */
+  typicalP: boolean;
+  /** The loaded runtime supports `CompletionOptions.topNSigma`. */
+  topNSigma: boolean;
+  /** The loaded runtime supports `CompletionOptions.xtcProbability` and `xtcThreshold`. */
+  xtc: boolean;
+  /** The loaded runtime supports `CompletionOptions.dynatempRange` and `dynatempExponent`. */
+  dynatemp: boolean;
+  /** The loaded runtime supports Mirostat 1 and 2. */
+  mirostat: boolean;
+  /** The loaded runtime supports DRY repetition penalties. */
+  dry: boolean;
+  /** The loaded runtime supports per-token logit biases. */
+  logitBias: boolean;
   /** `CompletionOptions.thinkingBudget` is applied. */
   thinkingBudget: boolean;
   /** `CompletionOptions.thinkingBudget.pauseGrammar` is applied. A core without it pauses every grammar inside a reasoning block. */
@@ -688,7 +735,7 @@ export class LlamaWebGpuBridge {
   /** Can reject with `ModelTransferLengthError` if transfer length validation fails. */
   loadModelFromUrl(url: string | string[], options?: LoadModelOptions): Promise<unknown>;
   /**
-   * Loads one GGUF the caller holds: a `Blob`, a `File`, or a `FileSystemFileHandle` (OPFS or file picker).
+   * Loads one GGUF or the full ordered list of its shards as Blobs, Files or file handles.
    * The core reads it on demand and never copies it, so the caller must keep the source valid, and a
    * handle unchanged, while a model loaded from it can be reloaded. The bridge never writes to or closes
    * the caller's handle.
@@ -703,7 +750,7 @@ export class LlamaWebGpuBridge {
    * Rejects with `ModelStagingError` (`MODEL_SOURCE_INVALID`, `MODEL_SOURCE_UNSUPPORTED`,
    * `MODEL_SOURCE_SPLIT_UNSUPPORTED`, `MODEL_SOURCE_CHANGED`, `MODEL_SOURCE_BUSY` or `MODEL_READ_FAILED`).
    */
-  loadModelFromSource(source: Blob | FileSystemFileHandle, options?: LoadModelFromSourceOptions): Promise<unknown>;
+  loadModelFromSource(source: ModelFileSource | readonly ModelFileSource[], options?: LoadModelFromSourceOptions): Promise<unknown>;
   prefetchModelToCache(url: string | string[], options?: LoadModelOptions): Promise<unknown>;
   evictModelFromCache(url: string | string[], options?: Record<string, unknown>): Promise<unknown>;
   /**
@@ -716,8 +763,8 @@ export class LlamaWebGpuBridge {
 
   createCompletion(prompt: string, options?: CompletionOptions): Promise<string>;
   getCompletionCapabilities(): Promise<CompletionCapabilities>;
-  /** Loads a draft GGUF for `draft-simple`, `draft-eagle3`, `draft-dflash` or `draft-dspark`, replacing any draft. A model load unloads it. */
-  loadDraftModel(url: string, options?: DraftModelLoadOptions): Promise<DraftModelInfo>;
+  /** Loads a draft GGUF by URL or caller source, replacing any draft. A model load unloads it. */
+  loadDraftModel(source: string | ModelFileSource, options?: DraftModelLoadOptions): Promise<DraftModelInfo>;
   unloadDraftModel(): Promise<void>;
   tokenize(text: string, addSpecial?: boolean): Promise<number[]>;
   detokenize(tokens: number[] | ArrayLike<number>, special?: boolean): Promise<string>;
@@ -739,8 +786,8 @@ export class LlamaWebGpuBridge {
   embedBatch(inputs: EmbedInput[], options?: EmbedOptions): Promise<number[][]>;
   scoreNextToken(prompt: string, options?: NextTokenScoreOptions): Promise<NextTokenScores>;
 
-  /** Can reject with `ModelTransferLengthError` if transfer length validation fails. */
-  loadMultimodalProjector(url: string, options?: MultimodalProjectorLoadOptions): Promise<unknown>;
+  /** Loads a projector by URL or caller source. Can reject with `ModelTransferLengthError` if a URL transfer fails length validation. */
+  loadMultimodalProjector(source: string | ModelFileSource, options?: MultimodalProjectorLoadOptions): Promise<unknown>;
   unloadMultimodalProjector(): Promise<unknown>;
   supportsVision(): boolean;
   supportsAudio(): boolean;
