@@ -135,8 +135,8 @@ export interface DraftModelLoadOptions {
 export interface DraftModelInfo {
   /** The GGUF's `general.architecture`. */
   architecture: string;
-  /** `draft-dflash` or `draft-dspark` for a DFlash-architecture draft, as llama.cpp reads its metadata; absent otherwise. */
-  strategy?: 'draft-dflash' | 'draft-dspark';
+  /** `draft-dflash`, `draft-dspark` or `draft-dflash2` for a DFlash-architecture draft, as llama.cpp reads its metadata; absent otherwise. */
+  strategy?: 'draft-dflash' | 'draft-dspark' | 'draft-dflash2';
 }
 
 export type TokenEventEncoding = 'bytes' | 'text' | (string & {});
@@ -204,6 +204,7 @@ export type SpeculativeDecodingStrategy =
   | 'draft-mtp'
   | 'draft-dflash'
   | 'draft-dspark'
+  | 'draft-dflash2'
   | 'ngram-simple'
   | 'ngram-map-k'
   | 'ngram-map-k4v'
@@ -323,7 +324,8 @@ export interface CompletionOptions {
 /**
  * Fires a lazy grammar, as llama.cpp's `common_grammar_trigger` does. The grammar
  * then constrains the output from where the trigger starts, so it must accept
- * the trigger text.
+ * the trigger text. When `grammarLazy` is true, a string trigger over 4096 UTF-8
+ * bytes rejects with a `RangeError` whose `code` is `CORE_INPUT_TOO_LARGE`.
  *
  * - `word`: `value` appears in the output.
  * - `pattern`: the output contains a match of `value`, a C++ `std::regex`
@@ -394,6 +396,8 @@ export interface CompletionCapabilities {
   lazyGrammar: boolean;
   /** Each speculative strategy the loaded models can run now: `draft-mtp` needs a model loaded with `loadMtp` that has MTP layers, and the other `draft-*` strategies a matching `loadDraftModel` draft. */
   speculativeDecoding: Record<SpeculativeDecodingStrategy, boolean>;
+  /** The loaded model is a diffusion language model, so `createCompletion` and `scoreNextToken` reject and only embeddings work. `null` without a loaded model, or with a core that cannot tell. */
+  diffusionModel: boolean | null;
 }
 
 export interface EmbedOptions {
